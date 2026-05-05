@@ -95,6 +95,9 @@ def main():
     branch_cmd = subparsers.add_parser("branch")
     branch_cmd.add_argument("name", nargs="?")
 
+    merge_cmd = subparsers.add_parser("merge")
+    merge_cmd.add_argument("branch")
+
     args = parser.parse_args()
     repo = Repository(".")
 
@@ -139,6 +142,9 @@ def main():
                 print(Color.GREEN + f"Branch '{args.name}' created" + Color.RESET)
             except Exception as e:
                 print(Color.RED + f"error: {e}" + Color.RESET)
+
+    elif args.command == "merge":
+        repo.merge(args.branch)
 
     else:
         parser.print_help()

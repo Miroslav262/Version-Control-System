@@ -162,3 +162,91 @@ class CommitManager:
 
         commit_hash = branch_path.read_text().strip()
         self.checkout(commit_hash, root)
+
+    def suggest_branch(self, name: str) -> str | None:
+        branches = self.list_branches()
+
+        for b in branches:
+            if b.startswith(name[:2]):
+                return b
+
+        def dist(a, b):
+            if len(a) < len(b):
+                a, b = b, a
+            if len(b) == 0:
+                return len(a)
+            prev = list(range(len(b) + 1))
+            for i, ca in enumerate(a, 1):
+                curr = [i]
+                for j, cb in enumerate(b, 1):
+                    curr.append(min(
+                        prev[j] + 1,
+                        curr[j - 1] + 1,
+                        prev[j - 1] + (ca != cb)
+                    ))
+                prev = curr
+            return prev[-1]
+
+        best = None
+        best_d = 999
+
+        for b in branches:
+            d = dist(name, b)
+            if d < best_d:
+                best_d = d
+                best = b
+
+        return best if best_d <= 3 else None
+
+    def merge_commits(self, ours: str, theirs: str) -> dict:
+        ours_commit = self.load_commit(ours)
+        theirs_commit = self.load_commit(theirs)
+
+        ours_files = ours_commit["files"]
+        theirs_files = theirs_commit["files"]
+
+        merged = {}
+
+        for path, blob in ours_files.items():
+            merged[path] = blob
+
+        for path, blob in theirs_files.items():
+            if path not in merged:
+                merged[path] = blob
+                continue
+
+            if merged[path] == blob:
+                continue
+
+            merged[path] = blob
+
+        return merged
+
+    def create_merge_commit(self, message: str, author: str, merge_parent: str) -> str:
+        parent = self._get_head_commit()
+        files = self.index.get_all()
+
+        commit_obj = {
+            "type": "commit",
+            "message": message,
+            "author": author,
+            "timestamp": datetime.utcnow().isoformat(),
+            "parent": parent,
+            "merge_parent": merge_parent,
+            "files": files
+        }
+
+        data = json.dumps(commit_obj, indent=2).encode("utf-8")
+        commit_hash = hashlib.sha256(data).hexdigest()
+
+        obj_path = self.objects.objects_dir / commit_hash
+        obj_path.write_bytes(data)
+
+        self._write_head_commit(commit_hash)
+
+        self.index.entries.clear()
+        for path, blob_hash in files.items():
+            self.index.entries[path] = blob_hash
+        self.index.save()
+
+        return commit_hash
