@@ -4,9 +4,9 @@ from .index import Index
 from .commits import CommitManager
 from .plugins import PluginManager
 
+from vsc import plugins as plugins_pkg
 
 class Repository:
-
     def __init__(self, root: Path):
         self.root = Path(root)
         self.meta_dir = self.root / ".vcs"
@@ -14,7 +14,12 @@ class Repository:
         self.objects = ObjectStore(self.meta_dir / "objects")
         self.index = Index(self.meta_dir / "index")
         self.commits = CommitManager(self.meta_dir, self.objects, self.index)
-        self.plugins = PluginManager(self.root / "plugins")
+
+        plugins_dir = Path(plugins_pkg.__file__).parent
+        self.plugins = PluginManager(plugins_dir)
+
+        self.plugins.load_plugins()
+
 
     def init(self) -> bool:
         created = False
@@ -27,7 +32,7 @@ class Repository:
 
         self.index.init()
         self.commits.init()
-        self.plugins.load_plugins()
+
 
         return created
 

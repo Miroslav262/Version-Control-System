@@ -98,6 +98,12 @@ def main():
     merge_cmd = subparsers.add_parser("merge")
     merge_cmd.add_argument("branch")
 
+    plugins_parser = subparsers.add_parser("plugins", help="Plugin management")
+    plugins_sub = plugins_parser.add_subparsers(dest="plugins_cmd")
+
+    plugins_sub.add_parser("log", help="Show plugin debug info")
+    plugins_sub.add_parser("reload", help="Reload plugins")
+
     args = parser.parse_args()
     repo = Repository(".")
 
@@ -129,6 +135,15 @@ def main():
 
     elif args.command == "log":
         print_log(repo.log())
+
+    elif args.command == "plugins":
+        if args.plugins_cmd == "log":
+            repo.plugins.debug_log()
+        elif args.plugins_cmd == "reload":
+            repo.plugins.reload()
+        else:
+            print("vsc: error: invalid syntax for 'vsc plugins'")
+            print("usage: vsc plugins [log|reload]")
 
     elif args.command == "checkout":
         repo.checkout(args.target)
