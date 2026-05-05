@@ -17,7 +17,6 @@ class Repository:
         self.plugins = PluginManager(self.root / "plugins")
 
     def init(self) -> bool:
-
         created = False
 
         if not self.meta_dir.exists():
@@ -31,6 +30,7 @@ class Repository:
         self.plugins.load_plugins()
 
         return created
+
 
     def add(self, path: str) -> list[str]:
         file_path = self.root / path
@@ -46,7 +46,6 @@ class Repository:
                     continue
 
                 rel = str(p.relative_to(self.root))
-
                 if rel.startswith(".vcs"):
                     continue
 
@@ -56,11 +55,6 @@ class Repository:
                 if rel in self.index.entries and self.index.entries[rel] == blob_hash:
                     continue
 
-                if rel in self.index.entries and self.index.entries[rel] != blob_hash:
-                    self.index.add(rel, blob_hash)
-                    added.append(rel)
-                    continue
-
                 self.index.add(rel, blob_hash)
                 added.append(rel)
 
@@ -68,21 +62,15 @@ class Repository:
 
         content = file_path.read_bytes()
         blob_hash = self.objects.store_blob(content)
-
         rel = str(file_path.relative_to(self.root))
 
         if rel in self.index.entries and self.index.entries[rel] == blob_hash:
             raise ValueError(f"File '{rel}' is already staged and unchanged")
 
-        if rel in self.index.entries and self.index.entries[rel] != blob_hash:
-            self.index.add(rel, blob_hash)
-            return [rel]
-
         self.index.add(rel, blob_hash)
         return [rel]
 
     def commit(self, message: str, author: str = "unknown") -> str:
-
         st = self.status()
 
         for path in st["modified"]:
@@ -97,11 +85,23 @@ class Repository:
         self.plugins.emit("post_commit", {"hash": commit_hash})
         return commit_hash
 
-    def checkout(self, commit_hash: str) -> None:
 
-        self.plugins.emit("pre_checkout", {"hash": commit_hash})
-        self.commits.checkout(commit_hash, self.root)
-        self.plugins.emit("post_checkout", {"hash": commit_hash})
+    def checkout(self, target: str):
+        st = self.status()
+        if st["modified"] or st["staged"]:
+            print("error: You have uncommitted changes.")
+            print("Please commit or reset them before switching branches.")
+            return
+
+        branch_path = self.commits.refs_dir / target
+        if branch_path.exists():
+            self.commits.checkout_branch(target, self.root)
+            self.commits.head_file.write_text(f"ref: refs/{target}")
+            return
+
+        self.commits.checkout(target, self.root)
+        self.commits.head_file.write_text(target)
+
 
     def log(self):
         return self.commits.list_log()
@@ -116,8 +116,8 @@ class Repository:
 
         return self.index.get_status(self.root, self.objects, head_files)
 
-    def reset(self, path: str):
 
+    def reset(self, path: str):
         if path not in self.index.entries:
             raise ValueError(f"File '{path}' is not staged")
 

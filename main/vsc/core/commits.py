@@ -3,6 +3,7 @@ import hashlib
 from pathlib import Path
 from datetime import datetime
 
+
 class CommitManager:
     def __init__(self, meta_dir: Path, objects, index):
         self.meta_dir = meta_dir
@@ -13,44 +14,41 @@ class CommitManager:
 
     def init(self):
         self.refs_dir.mkdir(exist_ok=True)
+
         if not self.head_file.exists():
             self.head_file.write_text("ref: refs/main")
+
         main_ref = self.refs_dir / "main"
         if not main_ref.exists():
             main_ref.write_text("")
 
-    def _get_head_ref(self) -> Path:
+
+    def _get_head_ref(self) -> Path | None:
         content = self.head_file.read_text().strip()
+
         if content.startswith("ref: "):
-            ref_path = content[5:]
-            return self.meta_dir / ref_path
-        raise ValueError("Invalid HEAD")
+            return self.meta_dir / content[5:]
 
-    def _resolve_hash(self, prefix: str) -> str:
-        prefix = prefix.lower()
-        matches = []
-
-        for obj in self.objects.objects_dir.iterdir():
-            name = obj.name.lower()
-            if name.startswith(prefix):
-                matches.append(name)
-
-        if not matches:
-            raise FileNotFoundError(f"Object {prefix} not found")
-
-        if len(matches) > 1:
-            raise ValueError(f"Ambiguous hash prefix {prefix}")
-
-        return matches[0]
+        return None
 
     def _get_head_commit(self) -> str | None:
         ref = self._get_head_ref()
+
+        if ref is None:
+            text = self.head_file.read_text().strip()
+            return text if text else None
+
         text = ref.read_text().strip()
         return text if text else None
 
     def _write_head_commit(self, commit_hash: str):
         ref = self._get_head_ref()
-        ref.write_text(commit_hash)
+
+        if ref is None:
+            self.head_file.write_text(commit_hash)
+        else:
+            ref.write_text(commit_hash)
+
 
     def create_commit(self, message: str, author: str) -> str:
         parent = self._get_head_commit()
@@ -71,17 +69,32 @@ class CommitManager:
         obj_path = self.objects.objects_dir / commit_hash
         obj_path.write_bytes(data)
 
-
         self._write_head_commit(commit_hash)
 
         self.index.entries.clear()
-
         for path, blob_hash in files.items():
             self.index.entries[path] = blob_hash
-
         self.index.save()
 
         return commit_hash
+
+
+    def _resolve_hash(self, prefix: str) -> str:
+        prefix = prefix.lower()
+        matches = []
+
+        for obj in self.objects.objects_dir.iterdir():
+            name = obj.name.lower()
+            if name.startswith(prefix):
+                matches.append(name)
+
+        if not matches:
+            raise FileNotFoundError(f"Object {prefix} not found")
+
+        if len(matches) > 1:
+            raise ValueError(f"Ambiguous hash prefix {prefix}")
+
+        return matches[0]
 
     def load_commit(self, hash_: str) -> dict:
         full_hash = self._resolve_hash(hash_)
@@ -91,22 +104,25 @@ class CommitManager:
     def list_log(self):
         log = []
         cur = self._get_head_commit()
+
         while cur:
             commit = self.load_commit(cur)
             log.append({"hash": cur, **commit})
             cur = commit["parent"]
+
         return log
+
 
     def checkout(self, commit_hash: str, root: Path):
         full_hash = self._resolve_hash(commit_hash)
         commit = self.load_commit(full_hash)
         files = commit["files"]
+
         for p in root.rglob("*"):
             if p.is_dir():
                 continue
 
             rel = str(p.relative_to(root))
-
             if rel.startswith(".vcs"):
                 continue
 
@@ -124,7 +140,25 @@ class CommitManager:
             self.index.entries[path] = blob_hash
         self.index.save()
 
-        self._write_head_commit(full_hash)
 
+    def list_branches(self):
+        return [ref.name for ref in self.refs_dir.iterdir() if ref.is_file()]
 
+    def create_branch(self, name: str):
+        branch_path = self.refs_dir / name
+        if branch_path.exists():
+            raise ValueError(f"Branch '{name}' already exists")
 
+        head = self._get_head_commit()
+        if not head:
+            raise ValueError("No commits yet")
+
+        branch_path.write_text(head)
+
+    def checkout_branch(self, name: str, root: Path):
+        branch_path = self.refs_dir / name
+        if not branch_path.exists():
+            raise ValueError(f"Branch '{name}' does not exist")
+
+        commit_hash = branch_path.read_text().strip()
+        self.checkout(commit_hash, root)
