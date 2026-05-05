@@ -1,0 +1,130 @@
+import json
+import hashlib
+from pathlib import Path
+from datetime import datetime
+
+class CommitManager:
+    def __init__(self, meta_dir: Path, objects, index):
+        self.meta_dir = meta_dir
+        self.objects = objects
+        self.index = index
+        self.refs_dir = meta_dir / "refs"
+        self.head_file = meta_dir / "HEAD"
+
+    def init(self):
+        self.refs_dir.mkdir(exist_ok=True)
+        if not self.head_file.exists():
+            self.head_file.write_text("ref: refs/main")
+        main_ref = self.refs_dir / "main"
+        if not main_ref.exists():
+            main_ref.write_text("")
+
+    def _get_head_ref(self) -> Path:
+        content = self.head_file.read_text().strip()
+        if content.startswith("ref: "):
+            ref_path = content[5:]
+            return self.meta_dir / ref_path
+        raise ValueError("Invalid HEAD")
+
+    def _resolve_hash(self, prefix: str) -> str:
+        prefix = prefix.lower()
+        matches = []
+
+        for obj in self.objects.objects_dir.iterdir():
+            name = obj.name.lower()
+            if name.startswith(prefix):
+                matches.append(name)
+
+        if not matches:
+            raise FileNotFoundError(f"Object {prefix} not found")
+
+        if len(matches) > 1:
+            raise ValueError(f"Ambiguous hash prefix {prefix}")
+
+        return matches[0]
+
+    def _get_head_commit(self) -> str | None:
+        ref = self._get_head_ref()
+        text = ref.read_text().strip()
+        return text if text else None
+
+    def _write_head_commit(self, commit_hash: str):
+        ref = self._get_head_ref()
+        ref.write_text(commit_hash)
+
+    def create_commit(self, message: str, author: str) -> str:
+        parent = self._get_head_commit()
+        files = self.index.get_all()
+
+        commit_obj = {
+            "type": "commit",
+            "message": message,
+            "author": author,
+            "timestamp": datetime.utcnow().isoformat(),
+            "parent": parent,
+            "files": files
+        }
+
+        data = json.dumps(commit_obj, indent=2).encode("utf-8")
+        commit_hash = hashlib.sha256(data).hexdigest()
+
+        obj_path = self.objects.objects_dir / commit_hash
+        obj_path.write_bytes(data)
+
+
+        self._write_head_commit(commit_hash)
+
+        self.index.entries.clear()
+
+        for path, blob_hash in files.items():
+            self.index.entries[path] = blob_hash
+
+        self.index.save()
+
+        return commit_hash
+
+    def load_commit(self, hash_: str) -> dict:
+        full_hash = self._resolve_hash(hash_)
+        data = self.objects.load_blob(full_hash)
+        return json.loads(data.decode("utf-8"))
+
+    def list_log(self):
+        log = []
+        cur = self._get_head_commit()
+        while cur:
+            commit = self.load_commit(cur)
+            log.append({"hash": cur, **commit})
+            cur = commit["parent"]
+        return log
+
+    def checkout(self, commit_hash: str, root: Path):
+        full_hash = self._resolve_hash(commit_hash)
+        commit = self.load_commit(full_hash)
+        files = commit["files"]
+        for p in root.rglob("*"):
+            if p.is_dir():
+                continue
+
+            rel = str(p.relative_to(root))
+
+            if rel.startswith(".vcs"):
+                continue
+
+            if rel not in files:
+                p.unlink()
+
+        for path, blob_hash in files.items():
+            content = self.objects.load_blob(blob_hash)
+            file_path = root / path
+            file_path.parent.mkdir(parents=True, exist_ok=True)
+            file_path.write_bytes(content)
+
+        self.index.entries.clear()
+        for path, blob_hash in files.items():
+            self.index.entries[path] = blob_hash
+        self.index.save()
+
+        self._write_head_commit(full_hash)
+
+
+
