@@ -111,7 +111,7 @@ class Repository:
 
         try:
             self.commits.checkout(target, self.root)
-            self.commits.head_file.write_text(target)  # detached HEAD
+            self.commits.head_file.write_text(target)
         except FileNotFoundError:
             print(f"error: neither branch nor commit '{target}' exists")
 
